@@ -1,34 +1,121 @@
-name: i386 Upstream Release Update
-run-name: Check Codex upstream releases
+name: Codex i386 Release
+run-name: Codex i386 ${{ inputs.mode || github.event_name }} ${{ inputs.tag || '' }}
 
 on:
+  push:
+    branches:
+      - i386
+    paths:
+      - .github/i386/**
+      - .github/workflows/i386.yml
+      - codex-rs/**
   schedule:
     - cron: "29 */6 * * *"
   workflow_dispatch:
     inputs:
+      mode:
+        description: Validate this ref or check for an upstream update
+        required: true
+        default: update
+        type: choice
+        options:
+          - update
+          - validate
       tag:
-        description: Optional stable upstream tag; otherwise use the next release
+        description: Optional stable upstream tag
+        required: false
+        type: string
+      expected_sha:
+        description: Exact update commit to validate
         required: false
         type: string
 
-permissions:
-  actions: write
-  contents: write
-  pull-requests: write
-
 concurrency:
-  group: i386-upstream-release-update
+  group: codex-i386-${{ github.event_name }}-${{ inputs.mode || 'scheduled' }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  CI_WORKFLOW: i386-ci.yml
+  CI_WORKFLOW: i386.yml
   TARGET_BRANCH: i386
   UPSTREAM_REPOSITORY: openai/codex
 
 jobs:
+  validate:
+    name: Build and smoke-test i386 release
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'validate')
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out validation commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.expected_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Verify checkout
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          actual_sha=$(git rev-parse HEAD)
+          expected_sha=${EXPECTED_SHA:-$actual_sha}
+          upstream_tag=${REQUESTED_TAG:-$(tr -d '[:space:]' < .github/i386/upstream-version)}
+          test "$actual_sha" = "$expected_sha"
+          test "$(tr -d '[:space:]' < .github/i386/upstream-version)" = "$upstream_tag"
+          test ! -e .github/i386/PATCH-CONFLICT
+          echo "UPSTREAM_TAG=$upstream_tag" >> "$GITHUB_ENV"
+
+      - name: Install build utilities
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends file
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.15.2
+          use-cache: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582 # 1.95.0
+        with:
+          components: rustfmt
+          targets: i686-unknown-linux-musl
+          toolchain: 1.95.0
+
+      - name: Check Rust formatting
+        run: cargo +1.95.0 fmt --manifest-path codex-rs/Cargo.toml --all -- --check
+
+      - name: Build and package Codex
+        run: .github/i386/build.sh
+
+      - name: Smoke-test Codex in Alpine i386
+        run: |
+          mkdir -p "$RUNNER_TEMP/codex-i386-smoke"
+          tar -xzf "dist/codex-${UPSTREAM_TAG}-i386-alpine-3.24.tar.gz" \
+            -C "$RUNNER_TEMP/codex-i386-smoke"
+          docker run --rm \
+            --platform linux/386 \
+            --volume "$RUNNER_TEMP/codex-i386-smoke/codex-linux-i386-musl/codex:/usr/local/bin/codex:ro" \
+            alpine:3.24 \
+            /usr/local/bin/codex --version
+
+      - name: Upload i386 release files
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: codex-i386-release
+          if-no-files-found: error
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+
   update:
-    name: Apply, validate, and release
-    if: github.repository == 'dynamite-bud/codex'
+    name: Apply, validate, and release upstream update
+    if: github.repository == 'dynamite-bud/codex' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'update'))
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -73,10 +160,7 @@ jobs:
           git fetch origin "$branch:refs/remotes/origin/$branch" || true
           base_sha=$(git rev-parse "origin/$TARGET_BRANCH")
           git switch --force-create "$branch" "$TAG"
-          git checkout "$base_sha" -- \
-            .github/i386 \
-            .github/workflows/i386-ci.yml \
-            .github/workflows/i386-upstream-update.yml
+          git checkout "$base_sha" -- .github/i386 .github/workflows/i386.yml
           rm -f .github/i386/PATCH-CONFLICT
           if git apply --3way .github/i386/patches/*.patch; then
             patch_status=clean
@@ -149,7 +233,8 @@ jobs:
           gh workflow run "$CI_WORKFLOW" \
             --repo "$GITHUB_REPOSITORY" \
             --ref "$BRANCH" \
-            --field "upstream_tag=$TAG" \
+            --field mode=validate \
+            --field "tag=$TAG" \
             --field "expected_sha=$SHA"
 
       - name: Wait for release validation
@@ -191,12 +276,12 @@ jobs:
           PR_NUMBER: ${{ steps.pull-request.outputs.number }}
         run: |
           is_draft=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
-          if [ "$is_draft" = "true" ]; then
+          if [ "$is_draft" = true ]; then
             gh pr ready "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
           fi
           gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --merge --delete-branch
           state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
-          test "$state" = "MERGED"
+          test "$state" = MERGED
           merge_sha=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json mergeCommit --jq .mergeCommit.oid)
           test -n "$merge_sha"
           echo "sha=$merge_sha" >> "$GITHUB_OUTPUT"
