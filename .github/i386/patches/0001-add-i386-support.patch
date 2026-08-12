@@ -1,0 +1,115 @@
+diff --git a/codex-rs/Cargo.toml b/codex-rs/Cargo.toml
+index c0945d9ee3eaf965d76b0ccf970e7bda1f163cae..0bf9480c3e53a2af964c634b0af707d40b57e885 100644
+--- a/codex-rs/Cargo.toml
++++ b/codex-rs/Cargo.toml
+@@ -290,6 +290,7 @@ aws-sigv4 = "1"
+ aws-types = "1"
+ axum = { version = "0.8", default-features = false }
+ base64 = "0.22.1"
++blake3 = "1.8.2"
+ bitflags = "2.13.1"
+ bm25 = "2.3.2"
+ bytes = "1.10.1"
+@@ -529,10 +530,11 @@ unnecessary_sort_by = "deny"
+ unnecessary_to_owned = "deny"
+ unwrap_used = "deny"
+ 
+-# cargo-shear cannot see the platform-specific openssl-sys usage, so we
+-# silence the false positive here instead of deleting a real dependency.
++# cargo-shear cannot see dependencies that exist only to configure a
++# platform-specific transitive dependency, so silence those false positives.
+ [workspace.metadata.cargo-shear]
+ ignored = [
++    "blake3",
+     "icu_provider",
+     "openssl-sys",
+     "codex-v8-poc",
+diff --git a/codex-rs/cli/Cargo.toml b/codex-rs/cli/Cargo.toml
+index 5adc7a6cfe16ec1b76bd65cc7baedd1532251d44..58106ded2c56aa3fe578924dc029948b6410d2b2 100644
+--- a/codex-rs/cli/Cargo.toml
++++ b/codex-rs/cli/Cargo.toml
+@@ -98,6 +98,11 @@ unicode-segmentation = { workspace = true }
+ url = { workspace = true }
+ which = { workspace = true }
+ 
++# BLAKE3's SIMD assembly is not available for 32-bit x86. This dependency
++# enables its portable implementation across the transitive dependency graph.
++[target.'cfg(target_arch = "x86")'.dependencies]
++blake3 = { workspace = true, features = ["pure"] }
++
+ [target.'cfg(target_os = "windows")'.dependencies]
+ codex_windows_sandbox = { package = "codex-windows-sandbox", path = "../windows-sandbox-rs" }
+ windows-sys = { version = "0.52", features = [
+diff --git a/codex-rs/core/Cargo.toml b/codex-rs/core/Cargo.toml
+index 0fc5d1a865adf60c221bfb2c4c3e2d2b1dc7ba2a..0cb69db891df7765de5a8fc0dec467d4503a881b 100644
+--- a/codex-rs/core/Cargo.toml
++++ b/codex-rs/core/Cargo.toml
+@@ -132,6 +132,13 @@ openssl-sys = { workspace = true, features = ["vendored"] }
+ [target.aarch64-unknown-linux-musl.dependencies]
+ openssl-sys = { workspace = true, features = ["vendored"] }
+ 
++# Build OpenSSL from source for downstream 32-bit Linux experiments.
++[target.i686-unknown-linux-gnu.dependencies]
++openssl-sys = { workspace = true, features = ["vendored"] }
++
++[target.i686-unknown-linux-musl.dependencies]
++openssl-sys = { workspace = true, features = ["vendored"] }
++
+ [target.'cfg(unix)'.dependencies]
+ codex-shell-escalation = { workspace = true }
+ 
+diff --git a/codex-rs/linux-sandbox/src/landlock.rs b/codex-rs/linux-sandbox/src/landlock.rs
+index 65ba3ebf17508b5b2fca0b2b8a9a1f853ed7cc22..f3286568dc88af08532a793c9e3bf584b2a47fb9 100644
+--- a/codex-rs/linux-sandbox/src/landlock.rs
++++ b/codex-rs/linux-sandbox/src/landlock.rs
+@@ -2,6 +2,7 @@
+ //!
+ //! Filesystem restrictions are enforced by bubblewrap in `linux_run_main`.
+ //! Landlock helpers remain available here as legacy/backup utilities.
++#[cfg(not(target_arch = "x86"))]
+ use std::collections::BTreeMap;
+ use std::path::Path;
+ 
+@@ -21,15 +22,11 @@ use landlock::Compatible;
+ use landlock::Ruleset;
+ use landlock::RulesetAttr;
+ use landlock::RulesetCreatedAttr;
+-use seccompiler::BpfProgram;
+-use seccompiler::SeccompAction;
+-use seccompiler::SeccompCmpArgLen;
+-use seccompiler::SeccompCmpOp;
+-use seccompiler::SeccompCondition;
+-use seccompiler::SeccompFilter;
+-use seccompiler::SeccompRule;
+-use seccompiler::TargetArch;
+-use seccompiler::apply_filter;
++#[cfg(not(target_arch = "x86"))]
++use seccompiler::{
++    BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
++    SeccompRule, TargetArch, apply_filter,
++};
+ 
+ /// Apply sandbox policies inside this thread so only the child inherits
+ /// them, not the entire CLI process.
+@@ -166,6 +163,7 @@ fn install_filesystem_landlock_rules_on_current_thread(
+ ///
+ /// The filter is applied to the current thread so only the sandboxed child
+ /// inherits it.
++#[cfg(not(target_arch = "x86"))]
+ fn install_network_seccomp_filter_on_current_thread(
+     mode: NetworkSeccompMode,
+ ) -> std::result::Result<(), SandboxErr> {
+@@ -267,6 +265,13 @@ fn install_network_seccomp_filter_on_current_thread(
+     Ok(())
+ }
+ 
++#[cfg(target_arch = "x86")]
++fn install_network_seccomp_filter_on_current_thread(
++    _mode: NetworkSeccompMode,
++) -> std::result::Result<(), SandboxErr> {
++    unimplemented!("network seccomp filtering is not implemented for 32-bit x86");
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::NetworkSeccompMode;

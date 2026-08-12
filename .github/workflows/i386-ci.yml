@@ -1,0 +1,83 @@
+name: i386 Release Validation
+run-name: Validate ${{ inputs.upstream_tag }} for i386
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: Stable upstream tag being validated
+        required: true
+        type: string
+      expected_sha:
+        description: Exact update commit to validate
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  i386-build:
+    name: Codex i386 musl build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out update commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.expected_sha }}
+          fetch-depth: 0
+
+      - name: Verify checkout
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(tr -d '[:space:]' < .github/i386/upstream-version)" = "$UPSTREAM_TAG"
+          test ! -e .github/i386/PATCH-CONFLICT
+
+      - name: Install build utilities
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends file
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.15.2
+          use-cache: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582 # 1.95.0
+        with:
+          targets: i686-unknown-linux-musl
+          toolchain: 1.95.0
+
+      - name: Check Rust formatting
+        run: cargo +1.95.0 fmt --manifest-path codex-rs/Cargo.toml --all -- --check
+
+      - name: Build and package Codex
+        env:
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+        run: .github/i386/build.sh
+
+      - name: Smoke-test Codex in Alpine i386
+        env:
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/codex-i386-smoke"
+          tar -xzf "dist/codex-${UPSTREAM_TAG}-i386-alpine-3.24.tar.gz" \
+            -C "$RUNNER_TEMP/codex-i386-smoke"
+          docker run --rm \
+            --platform linux/386 \
+            --volume "$RUNNER_TEMP/codex-i386-smoke/codex-linux-i386-musl/codex:/usr/local/bin/codex:ro" \
+            alpine:3.24 \
+            /usr/local/bin/codex --version
+
+      - name: Upload i386 release files
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: codex-i386-release
+          if-no-files-found: error
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256

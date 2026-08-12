@@ -1,0 +1,223 @@
+name: i386 Upstream Release Update
+run-name: Check Codex upstream releases
+
+on:
+  schedule:
+    - cron: "29 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional stable upstream tag; otherwise use the next release
+        required: false
+        type: string
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: i386-upstream-release-update
+  cancel-in-progress: false
+
+env:
+  CI_WORKFLOW: i386-ci.yml
+  TARGET_BRANCH: i386
+  UPSTREAM_REPOSITORY: openai/codex
+
+jobs:
+  update:
+    name: Apply, validate, and release
+    if: github.repository == 'dynamite-bud/codex'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out i386 branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: i386
+          fetch-depth: 0
+
+      - name: Fetch upstream tags
+        run: |
+          git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+          git fetch --force --tags upstream
+
+      - name: Select next stable release
+        id: release
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          current=$(tr -d '[:space:]' < .github/i386/upstream-version)
+          target=$(.github/i386/next-tag.py "$current" "$REQUESTED_TAG")
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          if [ -z "$target" ]; then
+            echo "has_update=false" >> "$GITHUB_OUTPUT"
+            echo "No stable Codex release is newer than $current."
+          else
+            echo "has_update=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$target" >> "$GITHUB_OUTPUT"
+            echo "Selected $target after $current."
+          fi
+
+      - name: Prepare patched update branch
+        if: steps.release.outputs.has_update == 'true'
+        id: prepare
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          branch="automation/${TAG}-i386"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin "$TARGET_BRANCH"
+          git fetch origin "$branch:refs/remotes/origin/$branch" || true
+          base_sha=$(git rev-parse "origin/$TARGET_BRANCH")
+          git switch --force-create "$branch" "$TAG"
+          git checkout "$base_sha" -- \
+            .github/i386 \
+            .github/workflows/i386-ci.yml \
+            .github/workflows/i386-upstream-update.yml
+          rm -f .github/i386/PATCH-CONFLICT
+          if git apply --3way .github/i386/patches/*.patch; then
+            patch_status=clean
+          else
+            patch_status=conflicted
+            printf '%s\n' \
+              "Resolve the staged conflict markers, regenerate the i386 patch stack, and remove this file." \
+              > .github/i386/PATCH-CONFLICT
+          fi
+          printf '%s\n' "$TAG" > .github/i386/upstream-version
+          git add --all
+          git commit --message "Apply i386 support to upstream $TAG"
+          git push --force-with-lease origin "HEAD:refs/heads/$branch"
+          {
+            echo "branch=$branch"
+            echo "patch_status=$patch_status"
+            echo "sha=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open draft update pull request
+        if: steps.release.outputs.has_update == 'true'
+        id: pull-request
+        env:
+          BRANCH: ${{ steps.prepare.outputs.branch }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PATCH_STATUS: ${{ steps.prepare.outputs.patch_status }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          if [ "$PATCH_STATUS" = "conflicted" ]; then
+            patch_note="The i386 patch stack produced conflict markers. Resolve them in this branch, regenerate the patch file, and remove .github/i386/PATCH-CONFLICT before rerunning validation."
+          else
+            patch_note="The maintained i386 patch stack applied cleanly."
+          fi
+          body=$(printf '%s\n\n%s\n\n%s\n' \
+            "Automated update to upstream Codex $TAG for the i386 release branch." \
+            "$patch_note" \
+            "The i386 musl build and Alpine smoke test must pass before this PR is merged and released as ${TAG}-i386.")
+          number=$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --base "$TARGET_BRANCH" \
+            --head "$BRANCH" \
+            --state open \
+            --json number \
+            --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            url=$(gh pr create \
+              --repo "$GITHUB_REPOSITORY" \
+              --base "$TARGET_BRANCH" \
+              --head "$BRANCH" \
+              --title "Codex new version $TAG i386 update" \
+              --body "$body" \
+              --draft)
+            number=${url##*/}
+          else
+            gh pr edit "$number" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Codex new version $TAG i386 update" \
+              --body "$body"
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch release validation
+        if: steps.release.outputs.has_update == 'true'
+        env:
+          BRANCH: ${{ steps.prepare.outputs.branch }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ steps.prepare.outputs.sha }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          gh workflow run "$CI_WORKFLOW" \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref "$BRANCH" \
+            --field "upstream_tag=$TAG" \
+            --field "expected_sha=$SHA"
+
+      - name: Wait for release validation
+        if: steps.release.outputs.has_update == 'true'
+        id: validation
+        env:
+          BRANCH: ${{ steps.prepare.outputs.branch }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ steps.prepare.outputs.sha }}
+        run: |
+          run_id=""
+          for _ in $(seq 1 30); do
+            run_id=$(gh run list \
+              --repo "$GITHUB_REPOSITORY" \
+              --workflow "$CI_WORKFLOW" \
+              --branch "$BRANCH" \
+              --commit "$SHA" \
+              --event workflow_dispatch \
+              --limit 1 \
+              --json databaseId \
+              --jq '.[0].databaseId // empty')
+            [ -n "$run_id" ] && break
+            sleep 2
+          done
+          test -n "$run_id"
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 10
+          mkdir -p release
+          gh run download "$run_id" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name codex-i386-release \
+            --dir release
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - name: Mark pull request ready and merge
+        if: steps.release.outputs.has_update == 'true'
+        id: merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.pull-request.outputs.number }}
+        run: |
+          is_draft=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+          if [ "$is_draft" = "true" ]; then
+            gh pr ready "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
+          fi
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --merge --delete-branch
+          state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
+          test "$state" = "MERGED"
+          merge_sha=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json mergeCommit --jq .mergeCommit.oid)
+          test -n "$merge_sha"
+          echo "sha=$merge_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Publish i386 GitHub release
+        if: steps.release.outputs.has_update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MERGE_SHA: ${{ steps.merge.outputs.sha }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VALIDATION_RUN: ${{ steps.validation.outputs.run_id }}
+        run: |
+          release_tag="${TAG}-i386"
+          if gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $release_tag already exists."
+            exit 0
+          fi
+          gh release create "$release_tag" \
+            release/*.tar.gz \
+            release/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$MERGE_SHA" \
+            --title "Codex $TAG for i386" \
+            --notes "Automated Alpine Linux 3.24 i386 build of Codex $TAG. The standard Codex Linux command sandbox is unavailable on i386; use only inside the disposable v86 appliance. Validation run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${VALIDATION_RUN}"

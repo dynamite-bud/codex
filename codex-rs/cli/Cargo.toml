@@ -98,6 +98,11 @@ unicode-segmentation = { workspace = true }
 url = { workspace = true }
 which = { workspace = true }
 
+# BLAKE3's SIMD assembly is not available for 32-bit x86. This dependency
+# enables its portable implementation across the transitive dependency graph.
+[target.'cfg(target_arch = "x86")'.dependencies]
+blake3 = { workspace = true, features = ["pure"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 codex_windows_sandbox = { package = "codex-windows-sandbox", path = "../windows-sandbox-rs" }
 windows-sys = { version = "0.52", features = [

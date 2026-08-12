@@ -132,6 +132,13 @@ openssl-sys = { workspace = true, features = ["vendored"] }
 [target.aarch64-unknown-linux-musl.dependencies]
 openssl-sys = { workspace = true, features = ["vendored"] }
 
+# Build OpenSSL from source for downstream 32-bit Linux experiments.
+[target.i686-unknown-linux-gnu.dependencies]
+openssl-sys = { workspace = true, features = ["vendored"] }
+
+[target.i686-unknown-linux-musl.dependencies]
+openssl-sys = { workspace = true, features = ["vendored"] }
+
 [target.'cfg(unix)'.dependencies]
 codex-shell-escalation = { workspace = true }
 

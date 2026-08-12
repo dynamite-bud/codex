@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${CODEX_I386_ZIG:?CODEX_I386_ZIG is required}"
+: "${CODEX_I386_ATOMIC_SHIM:?CODEX_I386_ATOMIC_SHIM is required}"
+
+args=()
+rust_link=false
+for arg in "$@"; do
+    case "$arg" in
+        --target=i686-unknown-linux-musl|-Wl,-melf_i386|*/self-contained/crt1.o|*/self-contained/crti.o|*/self-contained/crtbegin.o|*/self-contained/crtend.o|*/self-contained/crtn.o)
+            ;;
+        -nodefaultlibs)
+            rust_link=true
+            args+=("$arg")
+            ;;
+        *)
+            args+=("$arg")
+            ;;
+    esac
+done
+
+if $rust_link; then
+    args+=("$CODEX_I386_ATOMIC_SHIM")
+fi
+
+exec "$CODEX_I386_ZIG" "${CODEX_I386_ZIG_MODE:-cc}" -target x86-linux-musl "${args[@]}"

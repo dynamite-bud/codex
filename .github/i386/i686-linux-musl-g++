@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export CODEX_I386_ZIG_MODE=c++
+exec "$(dirname -- "$0")/i686-linux-musl-gcc" "$@"

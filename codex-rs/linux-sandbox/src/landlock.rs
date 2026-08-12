@@ -2,6 +2,7 @@
 //!
 //! Filesystem restrictions are enforced by bubblewrap in `linux_run_main`.
 //! Landlock helpers remain available here as legacy/backup utilities.
+#[cfg(not(target_arch = "x86"))]
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -21,15 +22,11 @@ use landlock::Compatible;
 use landlock::Ruleset;
 use landlock::RulesetAttr;
 use landlock::RulesetCreatedAttr;
-use seccompiler::BpfProgram;
-use seccompiler::SeccompAction;
-use seccompiler::SeccompCmpArgLen;
-use seccompiler::SeccompCmpOp;
-use seccompiler::SeccompCondition;
-use seccompiler::SeccompFilter;
-use seccompiler::SeccompRule;
-use seccompiler::TargetArch;
-use seccompiler::apply_filter;
+#[cfg(not(target_arch = "x86"))]
+use seccompiler::{
+    BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
+    SeccompRule, TargetArch, apply_filter,
+};
 
 /// Apply sandbox policies inside this thread so only the child inherits
 /// them, not the entire CLI process.
@@ -166,6 +163,7 @@ fn install_filesystem_landlock_rules_on_current_thread(
 ///
 /// The filter is applied to the current thread so only the sandboxed child
 /// inherits it.
+#[cfg(not(target_arch = "x86"))]
 fn install_network_seccomp_filter_on_current_thread(
     mode: NetworkSeccompMode,
 ) -> std::result::Result<(), SandboxErr> {
@@ -265,6 +263,13 @@ fn install_network_seccomp_filter_on_current_thread(
     apply_filter(&prog)?;
 
     Ok(())
+}
+
+#[cfg(target_arch = "x86")]
+fn install_network_seccomp_filter_on_current_thread(
+    _mode: NetworkSeccompMode,
+) -> std::result::Result<(), SandboxErr> {
+    unimplemented!("network seccomp filtering is not implemented for 32-bit x86");
 }
 
 #[cfg(test)]
