@@ -49,6 +49,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582 # 1.95.0
         with:
+          components: rustfmt
           targets: i686-unknown-linux-musl
           toolchain: 1.95.0
 
