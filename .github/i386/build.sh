@@ -41,6 +41,10 @@ export CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=+crt-st
 export CARGO_TARGET_DIR="$target_dir"
 export CARGO_PROFILE_RELEASE_DEBUG=none
 export CARGO_PROFILE_RELEASE_STRIP=symbols
+export CARGO_PROFILE_RELEASE_OPT_LEVEL=z
+export CARGO_PROFILE_RELEASE_LTO=fat
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+export CARGO_PROFILE_RELEASE_PANIC=abort
 export AWS_LC_SYS_NO_JITTER_ENTROPY=1
 export AWS_LC_SYS_NO_JITTER_ENTROPY_I686_UNKNOWN_LINUX_MUSL=1
 
@@ -61,7 +65,7 @@ stage="$stage_root/codex-linux-i386-musl"
 rm -rf "$stage_root"
 mkdir -p "$stage"
 install -m 0755 "$binary" "$stage/codex"
-printf 'upstream_tag=%s\ntarget=%s\ndistribution=Alpine Linux 3.24\nrustc=%s\nzig=%s\n' \
+printf 'upstream_tag=%s\ntarget=%s\ndistribution=Alpine Linux 3.24\nprofile=release,opt-level=z,lto=fat,codegen-units=1,panic=abort,strip=symbols\nrustc=%s\nzig=%s\n' \
     "$UPSTREAM_TAG" \
     "$target" \
     "$(rustc --version)" \
