@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.toml b/codex-rs/Cargo.toml
-index c0945d9ee3eaf965d76b0ccf970e7bda1f163cae..0bf9480c3e53a2af964c634b0af707d40b57e885 100644
+index c0945d9ee3..0bf9480c3e 100644
 --- a/codex-rs/Cargo.toml
 +++ b/codex-rs/Cargo.toml
 @@ -290,6 +290,7 @@ aws-sigv4 = "1"
@@ -25,7 +25,7 @@ index c0945d9ee3eaf965d76b0ccf970e7bda1f163cae..0bf9480c3e53a2af964c634b0af707d4
      "openssl-sys",
      "codex-v8-poc",
 diff --git a/codex-rs/cli/Cargo.toml b/codex-rs/cli/Cargo.toml
-index 5adc7a6cfe16ec1b76bd65cc7baedd1532251d44..58106ded2c56aa3fe578924dc029948b6410d2b2 100644
+index 5adc7a6cfe..58106ded2c 100644
 --- a/codex-rs/cli/Cargo.toml
 +++ b/codex-rs/cli/Cargo.toml
 @@ -98,6 +98,11 @@ unicode-segmentation = { workspace = true }
@@ -41,7 +41,7 @@ index 5adc7a6cfe16ec1b76bd65cc7baedd1532251d44..58106ded2c56aa3fe578924dc029948b
  codex_windows_sandbox = { package = "codex-windows-sandbox", path = "../windows-sandbox-rs" }
  windows-sys = { version = "0.52", features = [
 diff --git a/codex-rs/core/Cargo.toml b/codex-rs/core/Cargo.toml
-index 0fc5d1a865adf60c221bfb2c4c3e2d2b1dc7ba2a..0cb69db891df7765de5a8fc0dec467d4503a881b 100644
+index 0fc5d1a865..0cb69db891 100644
 --- a/codex-rs/core/Cargo.toml
 +++ b/codex-rs/core/Cargo.toml
 @@ -132,6 +132,13 @@ openssl-sys = { workspace = true, features = ["vendored"] }
@@ -58,79 +58,8 @@ index 0fc5d1a865adf60c221bfb2c4c3e2d2b1dc7ba2a..0cb69db891df7765de5a8fc0dec467d4
  [target.'cfg(unix)'.dependencies]
  codex-shell-escalation = { workspace = true }
  
-diff --git a/codex-rs/linux-sandbox/src/landlock.rs b/codex-rs/linux-sandbox/src/landlock.rs
-index 65ba3ebf17..3346c72b21 100644
---- a/codex-rs/linux-sandbox/src/landlock.rs
-+++ b/codex-rs/linux-sandbox/src/landlock.rs
-@@ -2,6 +2,7 @@
- //!
- //! Filesystem restrictions are enforced by bubblewrap in `linux_run_main`.
- //! Landlock helpers remain available here as legacy/backup utilities.
-+#[cfg(not(target_arch = "x86"))]
- use std::collections::BTreeMap;
- use std::path::Path;
- 
-@@ -21,15 +22,11 @@ use landlock::Compatible;
- use landlock::Ruleset;
- use landlock::RulesetAttr;
- use landlock::RulesetCreatedAttr;
--use seccompiler::BpfProgram;
--use seccompiler::SeccompAction;
--use seccompiler::SeccompCmpArgLen;
--use seccompiler::SeccompCmpOp;
--use seccompiler::SeccompCondition;
--use seccompiler::SeccompFilter;
--use seccompiler::SeccompRule;
--use seccompiler::TargetArch;
--use seccompiler::apply_filter;
-+#[cfg(not(target_arch = "x86"))]
-+use seccompiler::{
-+    BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
-+    SeccompRule, TargetArch, apply_filter,
-+};
- 
- /// Apply sandbox policies inside this thread so only the child inherits
- /// them, not the entire CLI process.
-@@ -166,6 +163,7 @@ fn install_filesystem_landlock_rules_on_current_thread(
- ///
- /// The filter is applied to the current thread so only the sandboxed child
- /// inherits it.
-+#[cfg(not(target_arch = "x86"))]
- fn install_network_seccomp_filter_on_current_thread(
-     mode: NetworkSeccompMode,
- ) -> std::result::Result<(), SandboxErr> {
-@@ -267,6 +265,16 @@ fn install_network_seccomp_filter_on_current_thread(
-     Ok(())
- }
- 
-+#[cfg(target_arch = "x86")]
-+fn install_network_seccomp_filter_on_current_thread(
-+    _mode: NetworkSeccompMode,
-+) -> std::result::Result<(), SandboxErr> {
-+    // seccompiler has no 32-bit x86 target. The i386 appliance already runs
-+    // inside v86, so omit this additional filter instead of aborting before
-+    // the sandboxed command can execute. Bubblewrap restrictions still apply.
-+    Ok(())
-+}
-+
- #[cfg(test)]
- mod tests {
-     use super::NetworkSeccompMode;
-@@ -275,6 +283,13 @@ mod tests {
-     use codex_protocol::protocol::NetworkSandboxPolicy;
-     use pretty_assertions::assert_eq;
- 
-+    #[cfg(target_arch = "x86")]
-+    #[test]
-+    fn x86_network_seccomp_bypass_succeeds() {
-+        super::install_network_seccomp_filter_on_current_thread(NetworkSeccompMode::Restricted)
-+            .expect("32-bit x86 must omit the unavailable seccomp filter");
-+    }
-+
-     #[test]
-     fn managed_network_enforces_seccomp_even_for_full_network_policy() {
-         assert_eq!(
 diff --git a/codex-rs/core/src/tools/mod.rs b/codex-rs/core/src/tools/mod.rs
+index 89d0cd136f..188003c202 100644
 --- a/codex-rs/core/src/tools/mod.rs
 +++ b/codex-rs/core/src/tools/mod.rs
 @@ -82,7 +82,10 @@ pub(crate) fn requested_tool_mode(turn_context: &TurnContext) -> ToolMode {
@@ -146,6 +75,7 @@ diff --git a/codex-rs/core/src/tools/mod.rs b/codex-rs/core/src/tools/mod.rs
      {
          ToolMode::Direct
 diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
+index bdb2cb8b21..278886cb48 100644
 --- a/codex-rs/core/src/tools/spec_plan_tests.rs
 +++ b/codex-rs/core/src/tools/spec_plan_tests.rs
 @@ -2293,6 +2293,26 @@ async fn tool_mode_selector_overrides_feature_flags() {
@@ -236,3 +166,88 @@ index 8061839b4e..cbfbb3dc4d 100644
          response.warnings
      );
  
+diff --git a/codex-rs/linux-sandbox/Cargo.toml b/codex-rs/linux-sandbox/Cargo.toml
+index 0f7c68a152..0fa8054a76 100644
+--- a/codex-rs/linux-sandbox/Cargo.toml
++++ b/codex-rs/linux-sandbox/Cargo.toml
+@@ -44,3 +44,8 @@ tokio = { workspace = true, features = [
+     "rt-multi-thread",
+     "signal",
+ ] }
++
++# BLAKE3's SIMD assembly is unavailable for 32-bit x86. This test-only
++# dependency selects the portable implementation for the i386 test graph.
++[target.'cfg(all(target_os = "linux", target_arch = "x86"))'.dev-dependencies]
++blake3 = { workspace = true, features = ["pure"] }
+diff --git a/codex-rs/linux-sandbox/src/landlock.rs b/codex-rs/linux-sandbox/src/landlock.rs
+index 65ba3ebf17..3346c72b21 100644
+--- a/codex-rs/linux-sandbox/src/landlock.rs
++++ b/codex-rs/linux-sandbox/src/landlock.rs
+@@ -2,6 +2,7 @@
+ //!
+ //! Filesystem restrictions are enforced by bubblewrap in `linux_run_main`.
+ //! Landlock helpers remain available here as legacy/backup utilities.
++#[cfg(not(target_arch = "x86"))]
+ use std::collections::BTreeMap;
+ use std::path::Path;
+ 
+@@ -21,15 +22,11 @@ use landlock::Compatible;
+ use landlock::Ruleset;
+ use landlock::RulesetAttr;
+ use landlock::RulesetCreatedAttr;
+-use seccompiler::BpfProgram;
+-use seccompiler::SeccompAction;
+-use seccompiler::SeccompCmpArgLen;
+-use seccompiler::SeccompCmpOp;
+-use seccompiler::SeccompCondition;
+-use seccompiler::SeccompFilter;
+-use seccompiler::SeccompRule;
+-use seccompiler::TargetArch;
+-use seccompiler::apply_filter;
++#[cfg(not(target_arch = "x86"))]
++use seccompiler::{
++    BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
++    SeccompRule, TargetArch, apply_filter,
++};
+ 
+ /// Apply sandbox policies inside this thread so only the child inherits
+ /// them, not the entire CLI process.
+@@ -166,6 +163,7 @@ fn install_filesystem_landlock_rules_on_current_thread(
+ ///
+ /// The filter is applied to the current thread so only the sandboxed child
+ /// inherits it.
++#[cfg(not(target_arch = "x86"))]
+ fn install_network_seccomp_filter_on_current_thread(
+     mode: NetworkSeccompMode,
+ ) -> std::result::Result<(), SandboxErr> {
+@@ -267,6 +265,16 @@ fn install_network_seccomp_filter_on_current_thread(
+     Ok(())
+ }
+ 
++#[cfg(target_arch = "x86")]
++fn install_network_seccomp_filter_on_current_thread(
++    _mode: NetworkSeccompMode,
++) -> std::result::Result<(), SandboxErr> {
++    // seccompiler has no 32-bit x86 target. The i386 appliance already runs
++    // inside v86, so omit this additional filter instead of aborting before
++    // the sandboxed command can execute. Bubblewrap restrictions still apply.
++    Ok(())
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::NetworkSeccompMode;
+@@ -275,6 +283,13 @@ mod tests {
+     use codex_protocol::protocol::NetworkSandboxPolicy;
+     use pretty_assertions::assert_eq;
+ 
++    #[cfg(target_arch = "x86")]
++    #[test]
++    fn x86_network_seccomp_bypass_succeeds() {
++        super::install_network_seccomp_filter_on_current_thread(NetworkSeccompMode::Restricted)
++            .expect("32-bit x86 must omit the unavailable seccomp filter");
++    }
++
+     #[test]
+     fn managed_network_enforces_seccomp_even_for_full_network_policy() {
+         assert_eq!(

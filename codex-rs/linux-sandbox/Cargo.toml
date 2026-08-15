@@ -44,3 +44,8 @@ tokio = { workspace = true, features = [
     "rt-multi-thread",
     "signal",
 ] }
+
+# BLAKE3's SIMD assembly is unavailable for 32-bit x86. This test-only
+# dependency selects the portable implementation for the i386 test graph.
+[target.'cfg(all(target_os = "linux", target_arch = "x86"))'.dev-dependencies]
+blake3 = { workspace = true, features = ["pure"] }
