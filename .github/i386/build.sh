@@ -19,7 +19,7 @@ cc="$script_dir/i686-linux-musl-gcc"
 cxx="$script_dir/i686-linux-musl-g++"
 atomic_shim="$tool_root/i686-atomic-shim.o"
 
-cargo_version="$(sed -n -E 's/^version = "([^"]+)"/\1/p; T; q' "$repo_root/codex-rs/Cargo.toml")"
+cargo_version="$(sed -n -E 's/^version = "([^"]+)"/\1/p' "$repo_root/codex-rs/Cargo.toml" | head -n 1)"
 if [[ "rust-v$cargo_version" != "$UPSTREAM_TAG" ]]; then
     echo "Cargo version $cargo_version does not match $UPSTREAM_TAG" >&2
     exit 1
