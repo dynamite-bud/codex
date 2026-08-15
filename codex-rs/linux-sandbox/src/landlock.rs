@@ -283,6 +283,13 @@ mod tests {
     use codex_protocol::protocol::NetworkSandboxPolicy;
     use pretty_assertions::assert_eq;
 
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn x86_network_seccomp_bypass_succeeds() {
+        super::install_network_seccomp_filter_on_current_thread(NetworkSeccompMode::Restricted)
+            .expect("32-bit x86 must omit the unavailable seccomp filter");
+    }
+
     #[test]
     fn managed_network_enforces_seccomp_even_for_full_network_policy() {
         assert_eq!(

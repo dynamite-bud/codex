@@ -52,6 +52,10 @@ rustup target add "$target"
 
 cd "$repo_root/codex-rs"
 cargo build --release --target "$target" -p codex-cli --bin codex
+if [[ "$(uname -s)" == Linux ]]; then
+    cargo test --locked --target "$target" -p codex-linux-sandbox \
+        x86_network_seccomp_bypass_succeeds
+fi
 
 binary="$target_dir/$target/release/codex"
 binary_description="$(file "$binary")"

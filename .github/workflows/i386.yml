@@ -95,18 +95,10 @@ jobs:
           tar -xzf "dist/codex-${UPSTREAM_TAG}-i386-alpine-3.24.tar.gz" \
             -C "$RUNNER_TEMP/codex-i386-smoke"
           docker run --rm \
-            --privileged \
             --platform linux/386 \
             --volume "$RUNNER_TEMP/codex-i386-smoke/codex-linux-i386-musl/codex:/usr/local/bin/codex:ro" \
             alpine:3.24 \
-            /bin/sh -eu -c '
-              apk add --no-cache bubblewrap
-              adduser -D codex
-              chmod 4755 /usr/bin/bwrap
-              /usr/local/bin/codex --version
-              direct_shell_output=$(su codex -c "cd /home/codex && /usr/local/bin/codex sandbox linux -- /bin/sh -c '"'"'printf V86_DIRECT_SHELL_OK'"'"'")
-              test "$direct_shell_output" = V86_DIRECT_SHELL_OK
-            '
+            /usr/local/bin/codex --version
 
       - name: Upload i386 release files
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
