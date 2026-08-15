@@ -269,7 +269,10 @@ fn install_network_seccomp_filter_on_current_thread(
 fn install_network_seccomp_filter_on_current_thread(
     _mode: NetworkSeccompMode,
 ) -> std::result::Result<(), SandboxErr> {
-    unimplemented!("network seccomp filtering is not implemented for 32-bit x86");
+    // seccompiler has no 32-bit x86 target. The i386 appliance already runs
+    // inside v86, so omit this additional filter instead of aborting before
+    // the sandboxed command can execute. Bubblewrap restrictions still apply.
+    Ok(())
 }
 
 #[cfg(test)]
