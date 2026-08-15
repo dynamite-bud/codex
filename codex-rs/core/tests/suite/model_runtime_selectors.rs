@@ -232,7 +232,7 @@ async fn remote_tool_mode_selector_overrides_feature_flags() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_code_mode_only_selector_fails_closed_when_host_is_disabled() -> Result<()> {
+async fn remote_code_mode_only_selector_falls_back_when_host_is_disabled() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let mut model = remote_model("test-tool-mode-code-mode-only-host-disabled");
@@ -242,31 +242,36 @@ async fn remote_code_mode_only_selector_fails_closed_when_host_is_disabled() -> 
             .features
             .disable(Feature::CodeModeHost)
             .expect("code-mode host should be disabled");
+        config
+            .features
+            .enable(Feature::ShellTool)
+            .expect("shell tool should be enabled");
+        config
+            .features
+            .enable(Feature::UnifiedExec)
+            .expect("unified exec should be enabled");
+        config.code_mode.disable_in_process_fallback = false;
     })
     .await?;
 
     let tools = tool_names(&response.body);
     assert!(
-        tools
-            .iter()
-            .any(|name| name == codex_code_mode::PUBLIC_TOOL_NAME)
-            && tools
-                .iter()
-                .any(|name| name == codex_code_mode::WAIT_TOOL_NAME),
-        "code-mode-only must retain code-mode tools: {tools:?}"
+        tools.iter().any(|name| name == "exec_command"),
+        "code-mode-only should fall back to direct execution: {tools:?}"
     );
     assert!(
         tools
             .iter()
-            .all(|name| { !matches!(name.as_str(), "shell" | "shell_command" | "exec_command") }),
-        "code-mode-only must never expose direct shell tools: {tools:?}"
+            .all(|name| name != codex_code_mode::PUBLIC_TOOL_NAME
+                && name != codex_code_mode::WAIT_TOOL_NAME),
+        "unavailable code-mode tools must remain hidden: {tools:?}"
     );
     assert!(
         response
             .warnings
             .iter()
-            .any(|warning| warning.contains("Code mode will fail closed")),
-        "code-mode-only should explain that it fails closed: {:?}",
+            .any(|warning| warning.contains("Falling back to direct tools")),
+        "fallback should be explicit: {:?}",
         response.warnings
     );
 

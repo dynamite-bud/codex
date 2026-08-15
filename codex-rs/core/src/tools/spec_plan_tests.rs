@@ -2453,6 +2453,26 @@ async fn tool_mode_selector_overrides_feature_flags() {
 }
 
 #[tokio::test]
+async fn unavailable_code_mode_only_falls_back_to_direct_tools() {
+    let plan = probe(|turn| {
+        turn.model_info.tool_mode = Some(ToolMode::CodeModeOnly);
+        turn.code_mode_available = false;
+        set_feature(turn, Feature::ShellTool, /*enabled*/ true);
+        set_feature(turn, Feature::UnifiedExec, /*enabled*/ true);
+        update_config(turn, |config| {
+            config.code_mode.disable_in_process_fallback = false;
+        });
+    })
+    .await;
+
+    plan.assert_visible_contains(&["exec_command", "write_stdin"]);
+    plan.assert_visible_lacks(&[
+        codex_code_mode::PUBLIC_TOOL_NAME,
+        codex_code_mode::WAIT_TOOL_NAME,
+    ]);
+}
+
+#[tokio::test]
 async fn v1_multi_agent_tools_defer_when_tool_search_available() {
     let plan = probe(|turn| {
         turn.model_info.supports_search_tool = true;
